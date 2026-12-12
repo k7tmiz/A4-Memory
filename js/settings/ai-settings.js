@@ -568,7 +568,7 @@
     aiDom.backdrop?.addEventListener("click", () => closeAiPreviewModal())
     aiDom.closeBtn?.addEventListener("click", () => closeAiPreviewModal())
 
-    aiDom.confirmBtn?.addEventListener("click", () => {
+    aiDom.confirmBtn?.addEventListener("click", async () => {
       if (!pendingAiBook) return
       const id = `ai-${Date.now()}-${window.A4Common.makeUuid()}`
       const wordbook = {
@@ -593,9 +593,18 @@
         return
       }
       nextBooks.push(wordbook)
+      const previousBooks = state.customWordbooks
+      setAiPreviewConfirmEnabled(false)
       setStateSafe({ customWordbooks: nextBooks })
       persistSafe()
-      afterChange("customWordbooks")
+      if (!await afterChange("customWordbooks")) {
+        if (getStateSafe() === state) {
+          setStateSafe({ customWordbooks: previousBooks || [] })
+          persistSafe()
+          setAiPreviewConfirmEnabled(true)
+        }
+        return
+      }
 
       pendingAiBook = null
       closeAiPreviewModal()

@@ -41,6 +41,7 @@
     persist,
     applyTheme,
     onAfterChange,
+    onRestored,
     getWordbookLanguage,
     presentation = "modal",
   }) {
@@ -212,12 +213,14 @@
       dom.updateStatus.classList.toggle("hidden", !text)
     }
 
+    let saved = true
     function persistSafe() {
-      if (typeof persist === "function") persist()
+      saved = persist?.() !== false
+      return saved
     }
 
     function afterChange(key) {
-      if (typeof onAfterChange === "function") onAfterChange({ key })
+      return onAfterChange?.({ key, saved }) ?? saved
     }
 
     function render() {
@@ -495,15 +498,19 @@
       afterChange("lookupCacheDays")
     })
 
-    dom.exportBackupBtn?.addEventListener("click", () => {
-      persistSafe()
-      const state = window.A4Storage?.readStateRaw?.()
+    dom.exportBackupBtn?.addEventListener("click", async () => {
+      const ok = persistSafe() && await window.A4Storage.whenSaved()
+      const current = getStateSafe()
+      const state = (ok && window.A4Storage.readStateRaw()) || {
+        ...current,
+        aiConfig: { ...current.aiConfig, apiKey: "" },
+      }
       if (!state) {
         showNoticeDialog({ title: "导出失败", message: "没有可用数据。" })
         return
       }
       const payload = { exportedAt: new Date().toISOString(), state }
-      window.A4Utils?.downloadJsonFile?.({ filename: `a4-memory-backup-${Date.now()}.json`, data: payload })
+      window.A4Utils?.downloadJsonFile?.({ filename: `a4-memory-backup-${Date.now()}.json`, data: payload, compact: true })
     })
 
     dom.importBackupBtn?.addEventListener("click", () => {
@@ -545,10 +552,15 @@
     dom.importBackupFile?.addEventListener("change", async () => {
       const file = dom.importBackupFile.files && dom.importBackupFile.files[0]
       if (!file) return
-      const MAX_SIZE = 10 * 1024 * 1024
-      if (file.size > MAX_SIZE) {
-        await showNoticeDialog({ title: "导入失败", message: "文件过大（上限 10 MB）。" })
-        return
+      // 大型备份可能包含多本词书。先让用户确认内存开销，再把文件读入内存。
+      if (file.size > 64 * 1024 * 1024) {
+        const proceed = await window.A4Utils.showConfirmDialog({
+          title: "读取大型备份",
+          message: `文件大小为 ${Math.ceil(file.size / 1024 / 1024)} MB，读取时需要较多内存。建议在电脑上操作。`,
+          okText: "继续读取",
+          trigger: dom.importBackupBtn,
+        })
+        if (!proceed) return
       }
       let rawText
       try {
@@ -570,11 +582,21 @@
         await showNoticeDialog({ title: "导入失败", message: "数据结构不正确。" })
         return
       }
-      const ok = window.A4Storage?.writeStateRaw?.(normalized)
+      if (pagePresentation && !window.A4Router?.isActive("settings")) return
+      const confirmed = await window.A4Utils.showConfirmDialog({
+        title: "恢复本地备份",
+        message: `备份包含 ${normalized.rounds.length} 轮记录、${normalized.customWordbooks.length} 本自定义词书。恢复将覆盖本机的学习记录、词书和设置。`,
+        okText: "覆盖并恢复",
+        danger: true,
+        trigger: dom.importBackupBtn,
+      })
+      if (!confirmed) return
+      const ok = window.A4Storage.saveState(normalized, { replace: true }) && await window.A4Storage.whenSaved()
       if (!ok) {
         await showNoticeDialog({ title: "导入失败", message: "保存到本地失败。" })
         return
       }
+      onRestored?.()
       await showNoticeDialog({ title: "导入成功", message: "学习记录与设置已恢复。" })
       window.location.reload()
     })
@@ -582,6 +604,7 @@
     const { renderAccount, resetAccountStatsExpanded, updateAccountUi } = ns.accountSettings.createAccountSettings({
       dom,
       getStateSafe,
+      onRestored,
     })
 
     const { updateVoiceUi, renderVoiceSelect, renderVoiceModeUi, renderOfflineVoiceList } =

@@ -55,9 +55,13 @@
     return out.map((s) => s.trim())
   }
 
+  const termColumns = ["term", "word", "单词"]
+  const posColumns = ["pos", "partofspeech", "词性"]
+  const meaningColumns = ["meaning", "definition", "释义", "翻译"]
+
   function looksLikeHeader(row) {
-    const joined = row.map((s) => String(s || "").toLowerCase()).join(",")
-    return joined.includes("term") || joined.includes("word") || joined.includes("单词") || joined.includes("释义")
+    return row.some((field) => termColumns.includes(field)) &&
+      row.some((field) => posColumns.includes(field) || meaningColumns.includes(field))
   }
 
   function splitPosMeaning(raw) {
@@ -87,7 +91,8 @@
 
     const delimiter = lines[0].includes("\t") ? "\t" : ","
     const rows = lines.map((line) => (delimiter === "\t" ? line.split("\t").map((s) => s.trim()) : parseCsvLine(line)))
-    const header = looksLikeHeader(rows[0]) ? rows[0].map((s) => s.toLowerCase()) : null
+    const firstRow = rows[0].map((s) => s.toLowerCase())
+    const header = looksLikeHeader(firstRow) ? firstRow : null
     const startIdx = header ? 1 : 0
 
     const words = []
@@ -102,9 +107,9 @@
           }
           return ""
         }
-        const term = get(["term", "word", "单词"])
-        const pos = get(["pos", "partofspeech", "词性"])
-        const meaning = get(["meaning", "definition", "释义", "翻译"])
+        const term = get(termColumns)
+        const pos = get(posColumns)
+        const meaning = get(meaningColumns)
         words.push(normalizeWordObject({ term, pos, meaning }))
       } else {
         if (row.length === 1) words.push(normalizeWordObject(row[0]))

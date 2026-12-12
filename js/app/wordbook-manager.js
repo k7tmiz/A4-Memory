@@ -241,6 +241,12 @@
       updateWordbookPickerButton()
     }
 
+    const shortNames = new Map([["cet4", "英语四级"], ["cet6", "英语六级"], ["sp4", "西语专四"]])
+    function pickerLabel(book) {
+      const name = shortNames.get(book.id) || book.name || "选择词书"
+      return `${name}（${book.words?.length || 0}）`
+    }
+
     function renderWordbookSelect() {
       const all0 = getAllWordbooks()
       const restrictBase =
@@ -263,7 +269,8 @@
         for (const b of list) {
           const opt = document.createElement("option")
           opt.value = b.id
-          opt.textContent = `${b.name}（${Array.isArray(b.words) ? b.words.length : 0}）`
+          opt.textContent = pickerLabel(b)
+          opt.title = b.name
           og.appendChild(opt)
         }
         dom.wordbookSelect.appendChild(og)
@@ -275,8 +282,8 @@
     function updateWordbookPickerButton() {
       if (!dom.wordbookPickerText) return
       const book = getSelectedWordbook()
-      const count = Array.isArray(book.words) ? book.words.length : 0
-      dom.wordbookPickerText.textContent = `${book.name || "选择词书"}（${count}）`
+      dom.wordbookSelect.title = book.name
+      dom.wordbookPickerText.textContent = pickerLabel(book)
     }
 
     function renderWordbookPicker() {

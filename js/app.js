@@ -3,7 +3,6 @@
  * 纸面排版、词书管理、复习弹窗等子模块位于 js/app/，由本文件创建并注入状态与回调。
  */
 ;(function () {
-  const INTRO_SEEN_KEY = "a4-memory:intro-seen:v1"
   const {
     STATUS_MASTERED,
     STATUS_LEARNING,
@@ -72,9 +71,6 @@
   }
 
   function closeIntroModal() {
-    try {
-      localStorage.setItem(INTRO_SEEN_KEY, "1")
-    } catch { /* ignore */ }
     setModalVisible(dom.introModal, false)
   }
 
@@ -104,11 +100,11 @@
   }
 
   function saveState(state) {
-    window.A4Storage?.saveState?.(state)
+    return window.A4Storage?.saveState?.(state)
   }
 
   function loadState() {
-    return window.A4Storage?.loadState?.() || null
+    return window.A4Storage?.loadState?.({ forView: true }) || null
   }
 
   const dom = {
@@ -177,6 +173,7 @@
     reviewCardProgress: document.getElementById("reviewCardProgress"),
     reviewCardTerm: document.getElementById("reviewCardTerm"),
     reviewCardMeaning: document.getElementById("reviewCardMeaning"),
+    reviewFlipBtn: document.getElementById("reviewFlipBtn"),
     reviewCardHint: document.getElementById("reviewCardHint"),
     reviewKnownBtn: document.getElementById("reviewKnownBtn"),
     reviewLearningBtn: document.getElementById("reviewLearningBtn"),
@@ -347,6 +344,7 @@
     const idx = clamp(Math.floor(Number(appState.currentPageIndex) || 0), 0, Math.max(0, pageCount - 1))
     appState.currentPageIndex = idx
     if (dom.pageNav) dom.pageNav.classList.toggle("hidden", pageCount <= 1)
+    dom.paper.closest(".app")?.classList.toggle("has-page-nav", pageCount > 1)
     if (dom.pageIndicator) dom.pageIndicator.textContent = `${idx + 1} / ${pageCount}`
     if (dom.pagePrevBtn) dom.pagePrevBtn.disabled = idx <= 0
     if (dom.pageNextBtn) dom.pageNextBtn.disabled = idx >= pageCount - 1
@@ -459,7 +457,9 @@
   }
 
   let _persistTimer = null
+  let saveFailed = false
   function persistNow() {
+    if (!_persistTimer && !saveFailed) return
     if (_persistTimer) {
       clearTimeout(_persistTimer)
       _persistTimer = null
@@ -474,7 +474,7 @@
     }, 80)
   }
   function _persistImpl() {
-    saveState(buildPersistedState(
+    saveFailed = !saveState(buildPersistedState(
       { ...appState, meaningVisible: appState.showMeaning },
       { darkMode: getResolvedDarkMode(), currentCount: appState.placed.length }
     ))
@@ -941,7 +941,7 @@
     startNextRound()
   }
 
-  function restore({ showStartupPrompts = false } = {}) {
+  function restore() {
     const saved = loadState()
     if (!saved) {
       appState.customWordbooks = []
@@ -951,13 +951,6 @@
       updateImmersiveToggle()
       applyTheme()
       persist()
-      if (showStartupPrompts) {
-        try {
-          const seen = localStorage.getItem(INTRO_SEEN_KEY)
-          if (!seen) requestAnimationFrame(() => openIntroModal())
-        } catch { /* ignore */ }
-        announcements.schedule(300)
-      }
       return
     }
     Object.assign(appState, omitMeaningVisible(normalizePreferences(saved)))
@@ -1041,13 +1034,6 @@
         requestAnimationFrame(() => generateStatusRound(kind))
       }
       if (pendingOpenSettings) openSettingsModal()
-      if (showStartupPrompts) {
-        try {
-          const seen = localStorage.getItem(INTRO_SEEN_KEY)
-          if (!seen) requestAnimationFrame(() => openIntroModal())
-        } catch { /* ignore */ }
-        announcements.schedule(300)
-      }
       return
     }
 
@@ -1085,7 +1071,6 @@
     updateBadge()
     updateHint()
     persist()
-    if (showStartupPrompts) announcements.schedule(300)
   }
 
   function addNextWordToCurrentRound({ preferUnseenFirst } = {}) {
@@ -1335,6 +1320,18 @@
     persist()
   })
 
+  dom.paperInner.addEventListener("keydown", (event) => {
+    const item = event.target.closest(".word-item")
+    if (!item || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === "Enter") {
+      event.preventDefault()
+      item.click()
+    } else if (event.key === " ") {
+      event.preventDefault()
+      speakTerm(item.dataset.term)
+    }
+  })
+
   dom.paperInner.addEventListener("click", (e) => {
     const target = e.target instanceof Element ? e.target : null
     if (!target) return
@@ -1425,6 +1422,7 @@
     const k = key.length === 1 ? key.toLowerCase() : key
 
     if (key === " " || key === "Spacebar") {
+      if (e.target.closest?.("button, a, summary")) return
       e.preventDefault()
       handleNextWord()
       return
@@ -1480,7 +1478,7 @@
     if (themeMedia && typeof themeMedia.matches === "boolean") {
       syncStudySystemTheme(themeMedia.matches, { apply: false })
     }
-    restore({ showStartupPrompts: initial })
+    restore()
     updateBadge()
     updateHint()
     announcements.schedule(initial ? 300 : 0)

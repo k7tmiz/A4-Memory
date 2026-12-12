@@ -17,11 +17,11 @@
     <link rel="mask-icon" href="./assets/mask-icon.svg" color="#0b1220" />
     <link rel="apple-touch-icon" href="./assets/icon-192.png" />
     <link rel="preload" href="./assets/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="./css/style.css?v=ec143d367b" />
-    <link rel="stylesheet" href="./css/theme.css?v=a6d2f7da6b" />
-    <link rel="stylesheet" href="./css/shell.css?v=10d99f61d4" />
+    <link rel="stylesheet" href="./css/style.css?v=d345235747" />
+    <link rel="stylesheet" href="./css/theme.css?v=bae33ee48a" />
+    <link rel="stylesheet" href="./css/shell.css?v=500b198f81" />
     <link rel="stylesheet" href="./css/records.css?v=67dfd24d72" />
-    <link rel="stylesheet" href="./css/settings.css?v=478608bbf8" />
+    <link rel="stylesheet" href="./css/settings.css?v=1631d64f58" />
   </head>
   <body class="home-page" data-a4-current-view="study">
     <div class="app-view-stage" id="appViewStage">
@@ -128,7 +128,7 @@
             </div>
           </div>
           <div class="paper-inner" id="paperInner"></div>
-          <div class="paper-hint" id="paperHint">点击「下一个单词」开始</div>
+          <div class="paper-hint" id="paperHint">点「下一个单词」开始</div>
         </div>
       </section>
     </main>
@@ -206,26 +206,27 @@
         </div>
         <div class="modal-body">
           <div class="review-meta" id="reviewMeta"></div>
-          <div class="review-card" id="reviewCard">
+          <div class="review-card" id="reviewCard" tabindex="0" role="group" aria-label="复习卡" data-autofocus>
             <div class="review-card-progress" id="reviewCardProgress"></div>
             <div class="review-swipe-badges" aria-hidden="true">
               <div class="review-swipe-badge review-swipe-badge-right">✓ 已掌握</div>
               <div class="review-swipe-badge review-swipe-badge-left">✗ 不会</div>
             </div>
-            <div class="review-card-faces">
+            <div class="review-card-faces" aria-live="polite">
               <div class="review-card-face review-card-front">
-                <div class="review-card-term" id="reviewCardTerm"></div>
+                <button type="button" class="review-card-term" id="reviewCardTerm"></button>
               </div>
               <div class="review-card-face review-card-back">
                 <div class="review-card-meaning" id="reviewCardMeaning"></div>
               </div>
             </div>
+            <button type="button" class="review-flip-btn" id="reviewFlipBtn" hidden>查看释义</button>
             <div class="review-card-hint" id="reviewCardHint">点击单词可发音</div>
           </div>
           <div class="review-card-actions">
-            <button class="review-btn review-btn-known" id="reviewKnownBtn" type="button">✓ 已掌握</button>
-            <button class="review-btn review-btn-learning" id="reviewLearningBtn" type="button">学习中</button>
             <button class="review-btn review-btn-unknown" id="reviewUnknownBtn" type="button">✗ 不会</button>
+            <button class="review-btn review-btn-learning" id="reviewLearningBtn" type="button">学习中</button>
+            <button class="review-btn review-btn-known" id="reviewKnownBtn" type="button">✓ 已掌握</button>
           </div>
         </div>
       </div>
@@ -416,6 +417,9 @@ ability,n.,能力</pre>
               <div class="intro-title">键盘快捷键（电脑端）</div>
               <ul class="intro-list">
                 <li>Space：下一个单词</li>
+                <li>用 Tab 选中纸面单词后，按 Enter 切换释义，按空格发音。</li>
+                <li>在复习卡上按 Enter 翻面（需开启翻面），按 ←、↓、→ 分别标记不会、学习中、已掌握。</li>
+                <li>长释义可用 Page Up 和 Page Down 上下滚动。</li>
                 <li>R：复习本轮</li>
                 <li>N：新建一轮</li>
                 <li>M：显示 / 隐藏释义</li>
@@ -464,31 +468,31 @@ ability,n.,能力</pre>
     <script src="./js/ui/dock-glass.js?v=b9f6fc0acc"></script>
     <script src="./js/core/sanitize.js?v=b8c20c20bf"></script>
     <script src="./js/ui/announcements.js?v=ccf3d13229"></script>
-    <script src="./js/utils.js?v=85e11af90d"></script>
-    <script src="./js/storage.js?v=450f282b16"></script>
-    <script src="./js/cloud.js?v=20260606-4"></script>
+    <script src="./js/utils.js?v=ce3f973852"></script>
+    <script src="./js/storage.js?v=f06479857d"></script>
+    <script src="./js/cloud.js?v=20261212-1"></script>
     <script src="./js/speech.js?v=76c62e51ad"></script>
     <script src="./js/updater.js?v=2e2008b9e3"></script>
-    <script src="./js/settings/state-normalize.js?v=55062fa3a1"></script>
+    <script src="./js/settings/state-normalize.js?v=c9201036d3"></script>
     <script src="./js/settings/ai.js?v=cfa5a863f0"></script>
     <script src="./js/settings/account.js?v=b82310142b"></script>
     <script src="./js/settings/tts.js?v=946a3ab496"></script>
     <script src="./js/settings/dom.js?v=1c32b341ea"></script>
-    <script src="./js/settings/account-settings.js?v=8a261c2602"></script>
+    <script src="./js/settings/account-settings.js?v=504977ce20"></script>
     <script src="./js/settings/voice-settings.js?v=4e43d7e52e"></script>
-    <script src="./js/settings/ai-settings.js?v=78dae857a3"></script>
-    <script src="./js/settings/controller.js?v=36007607b2"></script>
+    <script src="./js/settings/ai-settings.js?v=0b6e248b99"></script>
+    <script src="./js/settings/controller.js?v=08fbb37134"></script>
     <script src="./js/settings.js?v=2e189e60b0"></script>
     <script src="./js/lookup.js?v=45a9aef5e3"></script>
-    <script src="./js/app/wordbook-io.js?v=7f00b9b1da"></script>
-    <script src="./js/app/study-helpers.js?v=89c210148a"></script>
+    <script src="./js/app/wordbook-io.js?v=cfde5dc7e9"></script>
+    <script src="./js/app/study-helpers.js?v=08f7db1a50"></script>
     <script src="./js/app/review-swipe.js?v=a763c64b57"></script>
     <script src="./js/app/paper-layout.js?v=9dc130e4d8"></script>
-    <script src="./js/app/wordbook-manager.js?v=288b0d5436"></script>
-    <script src="./js/app/review-modal.js?v=af5643cbc6"></script>
+    <script src="./js/app/wordbook-manager.js?v=799f3279dc"></script>
+    <script src="./js/app/review-modal.js?v=b9da02ab12"></script>
     <script src="./js/app/word-picker.js?v=9b5f4655b1"></script>
-    <script src="./js/app.js?v=b0f25a937d"></script>
-    <script src="./js/records.js?v=94079df8fe"></script>
-    <script src="./js/settings-page.js?v=dad252dff8"></script>
+    <script src="./js/app.js?v=ebfeabda51"></script>
+    <script src="./js/records.js?v=bb020490c3"></script>
+    <script src="./js/settings-page.js?v=3783a2f361"></script>
   </body>
 </html>

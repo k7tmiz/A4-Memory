@@ -6,7 +6,7 @@
   }
 
   function saveState(state) {
-    window.A4Storage?.saveState?.(state)
+    window.A4Storage?.saveState?.(state, { editBooks: false })
   }
 
   function navigateToStudy() {

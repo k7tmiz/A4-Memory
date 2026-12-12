@@ -138,6 +138,15 @@ body.settings-page #settingsModal .modal-panel {
   }
 }
 
+.settings-page-status.is-error {
+  color: var(--danger);
+}
+
+.settings-page-status.is-error .settings-page-status-dot {
+  background: var(--danger);
+  box-shadow: none;
+}
+
 .settings-page-status.is-saved {
   color: var(--success);
 }

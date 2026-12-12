@@ -522,8 +522,8 @@
     downloadBlobInBrowser({ filename, blob: new Blob([content], { type: mime }) })
   }
 
-  function downloadJsonFile({ filename, data }) {
-    const json = JSON.stringify(data, null, 2)
+  function downloadJsonFile({ filename, data, compact = false }) {
+    const json = JSON.stringify(data, null, compact ? 0 : 2)
     downloadTextFile({ filename, mime: "application/json;charset=utf-8", content: json })
   }
 

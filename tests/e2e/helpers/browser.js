@@ -221,14 +221,13 @@ async function launchBrowser() {
   }
 
   // 每个用例使用全新的本地存储，避免应用退出时回写的旧状态互相污染
-  async function freshApp(page, { query = "", width = 1440, height = 900, skipIntro = true, state = null } = {}) {
+  async function freshApp(page, { query = "", width = 1440, height = 900, state = null } = {}) {
     await page.setViewport(width, height)
     await page.goto("about:blank")
     await page.send("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage,indexeddb" })
     await page.goto(`${origin}/manifest.webmanifest`)
     await page.evaluate(`(() => {
       localStorage.clear()
-      ${skipIntro ? 'localStorage.setItem("a4-memory:intro-seen:v1", "1")' : ""}
       ${state ? `localStorage.setItem("a4-memory:v1", ${JSON.stringify(JSON.stringify(state))})` : ""}
     })()`)
     page.errors.length = 0

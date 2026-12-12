@@ -39,8 +39,13 @@ describe("A4 Memory end-to-end", { skip: findChrome() ? false : "未找到 Chrom
     await page.waitFor(isHidden("reviewModal"))
   }
 
-  it("opens the intro at the top on first visit and closes it", async () => {
-    await browser.freshApp(page, { skipIntro: false })
+  it("starts on the paper and keeps the full introduction available on demand", async () => {
+    await browser.freshApp(page, { width: 390, height: 844 })
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.equal(await page.evaluate(isHidden("introModal")), true)
+    assert.equal(await page.evaluate("paperHint.offsetHeight < 30 && wordbookSelect.selectedOptions[0].text.includes('英语四级')"), true)
+    await page.click("#mobileMoreBtn")
+    await page.click('#mobileMoreMenu [data-action-target="introBtn"]')
     await page.waitFor(isVisible("introModal"))
     assert.equal(await page.evaluate(`document.activeElement?.id`), "closeIntroBtn")
     assert.equal(await page.evaluate(`document.querySelector("#introModal .modal-body").scrollTop`), 0)
@@ -199,6 +204,137 @@ describe("A4 Memory end-to-end", { skip: findChrome() ? false : "未找到 Chrom
     await page.waitFor(`document.body.classList.contains("theme-dark")`)
     await page.goto(`${browser.origin}/index.html`)
     await page.waitFor(`document.readyState === "complete" && document.body.classList.contains("theme-dark")`)
+    assert.deepEqual(page.errors, [])
+  })
+
+  async function press(key) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await page.send("Input.dispatchKeyEvent", {
+        type, key, code: key, windowsVirtualKeyCode: { Enter: 13, Tab: 9, PageUp: 33, PageDown: 34 }[key],
+        text: key === "Enter" && type === "keyDown" ? "\r" : "",
+      })
+    }
+  }
+
+  function reviewState(term, meaning) {
+    const item = { word: { term, meaning }, pos: { x: 0.43, y: 0.918 }, pageIndex: 0, fontSize: "18px" }
+    return { version: 2, rounds: [{ id: "r", items: [item], roundCap: 30, language: "en" }], currentRoundId: "r" }
+  }
+
+  it("keeps the bottom word reachable above navigation on short screens", async () => {
+    await browser.freshApp(page, { width: 1280, height: 720, state: reviewState("harbor", "港口") })
+    await page.click("#paperMeaningBtn")
+    for (const [width, height] of [[1280, 720], [844, 390], [390, 844]]) {
+      await page.setViewport(width, height)
+      await page.waitFor(`(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight)
+        const meaning = document.querySelector("#paperInner .word-meaning")
+        const rect = meaning.getBoundingClientRect()
+        return rect.top > 0 && rect.bottom < document.querySelector(".app-dock-shell").getBoundingClientRect().top &&
+          parseFloat(getComputedStyle(meaning).fontSize) >= 12 &&
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === meaning
+      })()`)
+    }
+    assert.deepEqual(page.errors, [])
+  })
+
+  it("wraps a long review term and flips a scrollable card using only the keyboard", async () => {
+    const state = reviewState("internationalization", "国际化。".repeat(90))
+    await browser.freshApp(page, { width: 320, height: 568, state })
+    await page.click("#paperReviewBtn")
+    await page.waitFor(isVisible("reviewModal"))
+    assert.equal(await page.evaluate("reviewCard.scrollWidth <= reviewCard.clientWidth && reviewCardTerm.scrollWidth <= reviewCardTerm.clientWidth"), true)
+    await browser.freshApp(page, { width: 390, height: 844, state: { ...state, reviewCardFlipEnabled: true } })
+    await page.evaluate("paperReviewBtn.focus()")
+    await press("Enter")
+    await page.waitFor('document.activeElement === reviewCard')
+    await press("Tab")
+    await press("Tab")
+    await page.waitFor('document.activeElement === reviewFlipBtn')
+    await press("Enter")
+    await page.waitFor('reviewCard.classList.contains("is-flipped")')
+    assert.equal(await page.evaluate('reviewCardTerm.getAttribute("aria-hidden")'), "true")
+    assert.equal(await page.evaluate('reviewCardMeaning.getAttribute("aria-hidden")'), "false")
+    await press("PageDown")
+    await page.waitFor(`(() => {
+      const area = reviewCardMeaning.parentElement
+      const box = area.getBoundingClientRect()
+      return area.scrollTop > 0 && box.top >= reviewCardProgress.getBoundingClientRect().bottom &&
+        box.bottom <= reviewFlipBtn.getBoundingClientRect().top && reviewKnownBtn.getBoundingClientRect().bottom < innerHeight
+    })()`)
+    await press("PageUp")
+    await page.waitFor("reviewCardMeaning.parentElement.scrollTop === 0")
+    await press("Enter")
+    await page.waitFor('!reviewCard.classList.contains("is-flipped")')
+    await page.click("#closeReviewBtn")
+    await page.waitFor(isHidden("reviewModal"))
+    await page.evaluate('document.querySelector("#paperInner .word-item").focus()')
+    await press("Enter")
+    await page.waitFor('document.querySelector("#paperInner .word-meaning").offsetHeight > 0')
+    assert.deepEqual(page.errors, [])
+  })
+
+  it("preserves imports from two tabs even if the second tab started with an empty library", async () => {
+    await browser.freshApp(page)
+    const other = await browser.newPage()
+    await other.goto(browser.origin + "/index.html")
+    await other.waitFor("A4Router.getCurrentView() === 'study'")
+    for (const [tab, name] of [[page, "alpha"], [other, "beta"]]) {
+      await tab.evaluate(`(() => {
+        const files = new DataTransfer()
+        files.items.add(new File(["password,密码\\nharbor,港口"], "${name}.csv"))
+        importFile.files = files.files
+        importFile.dispatchEvent(new Event("change", { bubbles: true }))
+      })()`)
+      await tab.waitFor(`A4Storage.loadState()?.customWordbooks.some(b => b.name === "${name}")`)
+      assert.equal(await tab.evaluate("A4Storage.whenSaved()"), true)
+    }
+    await other.goto("about:blank")
+    await page.goto(browser.origin + "/index.html")
+    await page.waitFor("A4Router.getCurrentView() === 'study'")
+    assert.deepEqual(await page.evaluate("A4Storage.loadState().customWordbooks.map(b => b.name).sort()"), ["alpha", "beta"])
+    assert.deepEqual(page.errors, [])
+  })
+
+  it("restores a backup larger than 10 MiB and retains it after the success dialog reloads", async () => {
+    await browser.freshApp(page, { query: "?view=settings", state: { version: 2, rounds: [], roundCap: 30 } })
+    await page.click("#settingsTabAccount")
+    await page.evaluate(`(() => {
+      const books = Array.from({ length: 12 }, (_, i) => ({
+        id: "import-" + i, name: "词书" + i, language: "en",
+        words: Array.from({ length: 500 }, (_, j) => ({ term: "term" + j, meaning: "义".repeat(600) }))
+      }))
+      const state = { version: 2, rounds: [{ id: "r", items: [] }], roundCap: 25, customWordbooks: books }
+      const files = new DataTransfer()
+      files.items.add(new File([JSON.stringify({ state })], "backup.json"))
+      importBackupFile.files = files.files
+      importBackupFile.dispatchEvent(new Event("change", { bubbles: true }))
+    })()`)
+    await page.waitFor('document.body.innerText.includes("覆盖并恢复")')
+    await page.click(".records-confirm-danger")
+    await page.waitFor('document.body.innerText.includes("导入成功")')
+    await page.evaluate("window.beforeBackupReload = true")
+    await page.click(".modal:not(.hidden) .records-confirm-actions button.primary")
+    await page.waitFor("!window.beforeBackupReload && window.A4Router?.getCurrentView() === 'settings'", { timeout: 10000 })
+    assert.deepEqual(await page.evaluate(`(() => {
+      const s = A4Storage.loadState()
+      return [s.roundCap, s.rounds[0].id, s.customWordbooks.length, s.customWordbooks[11].words.length]
+    })()`), [25, "r", 12, 500])
+    assert.deepEqual(page.errors, [])
+  })
+
+  it("shows failed settings writes and clears the error after a successful retry", async () => {
+    await browser.freshApp(page, { query: "?view=settings" })
+    await page.click("#settingsTabAppearance")
+    await page.evaluate(`window.originalWrite = Storage.prototype.setItem
+      Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError") }
+      true`)
+    await page.click('[data-theme-mode="dark"]')
+    await page.waitFor('settingsPageStatusText.textContent.includes("未保存")')
+    await page.evaluate("Storage.prototype.setItem = window.originalWrite; true")
+    await page.click('[data-theme-mode="light"]')
+    await page.waitFor('settingsPageStatusText.textContent === "已保存"')
+    assert.equal(await page.evaluate("A4Storage.loadState().themeMode"), "light")
     assert.deepEqual(page.errors, [])
   })
 

@@ -25,6 +25,7 @@
     const {
       dom,
       getStateSafe,
+      onRestored,
     } = deps
 
     let registerCodeCooldownUntil = loadAccountCooldown(ACCOUNT_REGISTER_CODE_COOLDOWN_KEY)
@@ -867,6 +868,7 @@
         if (dom.cloudSyncStatus) dom.cloudSyncStatus.textContent = "下载中…"
         const result = await window.A4Cloud?.downloadState?.()
         if (result?.success) {
+          onRestored?.()
           const savedAt = result.savedAt || new Date().toISOString()
           saveAccountSyncMeta({ label: "恢复成功", at: savedAt })
           if (dom.cloudSyncStatus) dom.cloudSyncStatus.textContent = "恢复成功：" + formatSyncTime(savedAt)

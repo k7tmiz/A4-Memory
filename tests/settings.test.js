@@ -230,6 +230,13 @@ describe("A4Settings compact account summary", () => {
 })
 
 describe("A4Settings imported state normalization", () => {
+  it("rejects unrelated JSON and malformed collections before replacing local data", () => {
+    const settings = loadSettingsHelpers()
+    for (const raw of [[], {}, { words: [] }, { rounds: "bad" }, { rounds: [null] }, { rounds: [], customWordbooks: [{}] }]) {
+      assert.equal(settings.normalizeImportedState(raw), null)
+    }
+  })
+
   it("keeps an empty pending generation intent empty", () => {
     const settings = loadSettingsHelpers()
     const state = settings.normalizeImportedState({

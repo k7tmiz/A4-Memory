@@ -12,7 +12,13 @@
   // 词书库就绪后非空；为空时词书仍随主状态存放在 localStorage（IndexedDB 不可用时的降级方式）
   let wordbooksDb = null
   let wordbooksJson = EMPTY_WORDBOOKS_JSON
-  let wordbooksWriteFailed = false
+  // 活动视图看到的快照和跨标签页合并后的结果可能不同，不能把未见过的词书当作删除。
+  let viewWordbooksJson = EMPTY_WORDBOOKS_JSON
+  const pendingChanges = new Map()
+  let pendingWrite = Promise.resolve(true)
+  let restoring = false
+  let writesInFlight = 0
+  const BOOKS_CHANGED = "a4-memory:books-revision"
 
   function stripSensitive(state) {
     if (!state || typeof state !== "object") return state
@@ -42,8 +48,9 @@
     }
   }
 
-  function loadState() {
+  function loadState({ forView = false } = {}) {
     const parsed = readMainState()
+    if (forView) viewWordbooksJson = wordbooksDb ? wordbooksJson : JSON.stringify(parsed?.customWordbooks || [])
     if (!wordbooksDb) {
       // Clean up API key that may have been persisted by older versions
       return parsed ? stripSensitive(parsed) : null
@@ -94,57 +101,163 @@
     return requestToPromise(db.transaction(WORDBOOKS_STORE, "readonly").objectStore(WORDBOOKS_STORE).get(WORDBOOKS_RECORD_KEY))
   }
 
-  // 写入请求在调用时同步发出，随后的整页刷新或跳转不会丢掉这次写入。
-  function writeWordbooksRecord(db, json) {
+  // 同一读写事务内读取最新列表并应用本页变更，跨标签页的写入由 IndexedDB 串行化。
+  function writeWordbooksRecord(db, update, writeMain) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(WORDBOOKS_STORE, "readwrite")
-      tx.objectStore(WORDBOOKS_STORE).put(json, WORDBOOKS_RECORD_KEY)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error || new Error("IndexedDB write failed"))
-      tx.onabort = () => reject(tx.error || new Error("IndexedDB write aborted"))
+      const store = tx.objectStore(WORDBOOKS_STORE)
+      const read = store.get(WORDBOOKS_RECORD_KEY)
+      let json
+      read.onsuccess = () => {
+        try {
+          json = update(read.result || EMPTY_WORDBOOKS_JSON)
+          const put = store.put(json, WORDBOOKS_RECORD_KEY)
+          if (writeMain) put.onsuccess = () => {
+            try {
+              writeMain()
+            } catch (error) {
+              tx.abort()
+              reject(error)
+            }
+          }
+        } catch (error) {
+          tx.abort()
+          reject(error)
+        }
+      }
+      tx.oncomplete = () => resolve(json)
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("IndexedDB write failed"))
     })
   }
 
-  function persistWordbooks(json) {
-    if (json === wordbooksJson && !wordbooksWriteFailed) return
-    wordbooksJson = json
-    let pending
-    try {
-      pending = writeWordbooksRecord(wordbooksDb, json)
-    } catch (error) {
-      pending = Promise.reject(error)
+  function diffBooks(before, after) {
+    const previous = new Map(parseWordbooks(before).map((book) => [book.id, book]))
+    const changes = new Map()
+    for (const book of parseWordbooks(after)) {
+      const old = previous.get(book.id)
+      if (!old || JSON.stringify(old) !== JSON.stringify(book)) changes.set(book.id, { book, added: !old })
+      previous.delete(book.id)
     }
-    pending.then(
-      () => {
-        // 只有最新一次写入成功才清除重试标记
-        if (json === wordbooksJson) wordbooksWriteFailed = false
-      },
-      () => {
-        wordbooksWriteFailed = true
-        notifySaveFailure()
-      }
-    )
+    for (const id of previous.keys()) changes.set(id, { book: null })
+    return changes
   }
 
-  function saveState(state) {
-    const external = !!wordbooksDb
+  function applyChanges(json, changes) {
+    const books = new Map(parseWordbooks(json).map((book) => [book.id, book]))
+    for (const [id, { book, added }] of changes) {
+      if (!book) books.delete(id)
+      else if (added || books.has(id)) books.set(id, book)
+    }
+    return JSON.stringify([...books.values()])
+  }
+
+  function announceBooksChanged() {
     try {
-      const nextWordbooksJson = external
-        ? JSON.stringify(Array.isArray(state?.customWordbooks) ? state.customWordbooks : [])
-        : null
-      // Single serialization pass: blank the top-level aiConfig.apiKey without mutating the caller's state
-      const serialized = JSON.stringify(state, function (key, value) {
-        if (this !== state) return value
-        if (key === "aiConfig" && value && typeof value === "object") return { ...value, apiKey: "" }
-        if (key === "customWordbooks" && external) return undefined
-        return value
-      })
-      localStorage.setItem(STORAGE_KEY, serialized)
-      if (external) persistWordbooks(nextWordbooksJson)
+      localStorage.setItem(BOOKS_CHANGED, window.A4Common.makeUuid())
+    } catch { /* 通知失败不影响已提交的事务 */ }
+  }
+
+  window.addEventListener?.("storage", async (event) => {
+    if (event.key !== BOOKS_CHANGED || !wordbooksDb || restoring) return
+    try {
+      const json = await readWordbooksRecord(wordbooksDb) || EMPTY_WORDBOOKS_JSON
+      if (!restoring) wordbooksJson = pendingChanges.size ? applyChanges(json, pendingChanges) : json
+    } catch { /* 保留内存副本，下一次写入时仍会在事务内重新读取 */ }
+  })
+
+  function persistWordbooks(changes) {
+    if (!changes.size && writesInFlight) return
+    for (const [id, change] of changes) {
+      if (change.book && pendingChanges.get(id)?.added) change.added = true
+      pendingChanges.set(id, change)
+    }
+    if (!pendingChanges.size) {
+      pendingWrite = Promise.resolve(true)
+      return
+    }
+    const batch = new Map(pendingChanges)
+    wordbooksJson = applyChanges(wordbooksJson, batch)
+    writesInFlight++
+    pendingWrite = writeWordbooksRecord(wordbooksDb, (json) => applyChanges(json, batch)).then(
+      (json) => {
+        for (const [id, change] of batch) {
+          if (pendingChanges.get(id) === change) pendingChanges.delete(id)
+        }
+        wordbooksJson = pendingChanges.size ? applyChanges(json, pendingChanges) : json
+        announceBooksChanged()
+        return true
+      },
+      () => {
+        notifySaveFailure()
+        return false
+      }
+    ).finally(() => { writesInFlight-- })
+  }
+
+  function serializeMain(state) {
+    const main = stripSensitive({ ...state, aiConfig: state.aiConfig && { ...state.aiConfig } })
+    if (wordbooksDb) delete main.customWordbooks
+    return JSON.stringify(main)
+  }
+
+  function saveState(state, { editBooks = true, replace = false } = {}) {
+    if (restoring) return false
+    if (replace) {
+      pendingWrite = restoreState(state, pendingWrite)
+      return true
+    }
+    try {
+      const json = editBooks && Array.isArray(state.customWordbooks) ? JSON.stringify(state.customWordbooks) : viewWordbooksJson
+      const changes = json === viewWordbooksJson ? new Map() : diffBooks(viewWordbooksJson, json)
+      if (wordbooksDb) {
+        localStorage.setItem(STORAGE_KEY, serializeMain(state))
+        persistWordbooks(changes)
+      } else {
+        pendingWrite = Promise.resolve(true)
+        const stored = readMainState()?.customWordbooks || []
+        const books = changes.size ? JSON.parse(applyChanges(JSON.stringify(stored), changes)) : stored
+        localStorage.setItem(STORAGE_KEY, serializeMain({ ...state, customWordbooks: books }))
+      }
+      viewWordbooksJson = json
       return true
     } catch {
       notifySaveFailure()
       return false
+    }
+  }
+
+  // 整体恢复不做增量合并。主状态写入失败时中止词书事务，事务回滚时还原主状态。
+  async function restoreState(state, previousWrite) {
+    restoring = true
+    let previous
+    let serialized
+    let wroteMain = false
+    try {
+      await previousWrite
+      serialized = serializeMain(state)
+      const writeMain = () => {
+        previous = localStorage.getItem(STORAGE_KEY)
+        localStorage.setItem(STORAGE_KEY, serialized)
+        wroteMain = true
+      }
+      const json = JSON.stringify(state.customWordbooks || [])
+      if (wordbooksDb) await writeWordbooksRecord(wordbooksDb, () => json, writeMain)
+      else writeMain()
+      pendingChanges.clear()
+      viewWordbooksJson = wordbooksJson = json
+      announceBooksChanged()
+      return true
+    } catch {
+      try {
+        if (wroteMain && localStorage.getItem(STORAGE_KEY) === serialized) {
+          if (previous === null) localStorage.removeItem(STORAGE_KEY)
+          else localStorage.setItem(STORAGE_KEY, previous)
+        }
+      } catch { /* 主存储仍不可用，统一报告恢复失败 */ }
+      notifySaveFailure()
+      return false
+    } finally {
+      restoring = false
     }
   }
 
@@ -172,13 +285,11 @@
   // 打开词书库并把词书读入内存；主状态里仍带有词书时先迁移过去，写入成功后才从 localStorage 移除。
   async function activateWordbookStorage(factory) {
     const db = await openWordbooksDb(factory)
-    const storedJson = await readWordbooksRecord(db)
-    const stored = typeof storedJson === "string" ? parseWordbooks(storedJson) : []
     const main = readMainState()
     const inline = Array.isArray(main?.customWordbooks) ? main.customWordbooks : []
-    const books = inline.length ? mergeWordbooks(stored, inline) : stored
-    const json = JSON.stringify(books)
-    if (inline.length) await writeWordbooksRecord(db, json)
+    const json = inline.length
+      ? await writeWordbooksRecord(db, (current) => JSON.stringify(mergeWordbooks(parseWordbooks(current), inline)))
+      : await readWordbooksRecord(db) || EMPTY_WORDBOOKS_JSON
     return { db, json }
   }
 
@@ -197,7 +308,7 @@
         if (timer) window.clearTimeout?.(timer)
         if (result) {
           wordbooksDb = result.db
-          wordbooksJson = result.json
+          viewWordbooksJson = wordbooksJson = result.json
           removeInlineWordbooks()
         }
         resolve(!!result)
@@ -222,6 +333,7 @@
     ready: initWordbookStorage(),
     loadState,
     saveState,
+    whenSaved: () => pendingWrite,
     readStateRaw,
     writeStateRaw,
   }

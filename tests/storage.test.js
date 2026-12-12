@@ -100,13 +100,13 @@ describe("A4Storage", () => {
 // 最小 IndexedDB 替身：单个对象仓库，请求与事务都异步完成
 function createFakeIndexedDb({ records = new Map(), failOpen = false } = {}) {
   const writes = []
-  const control = { failWrites: false }
+  const control = { failWrites: false, abortCommit: false }
   const later = (fn) => setTimeout(fn, 0)
   const db = {
     objectStoreNames: { contains: () => false },
     createObjectStore() {},
     transaction() {
-      const tx = {}
+      const tx = { abort() { this.aborted = true } }
       tx.objectStore = () => ({
         get(key) {
           const request = {}
@@ -117,13 +117,16 @@ function createFakeIndexedDb({ records = new Map(), failOpen = false } = {}) {
           return request
         },
         put(value, key) {
+          const request = {}
           later(() => {
             if (control.failWrites) return tx.onerror?.()
+            request.onsuccess?.()
+            if (tx.aborted || control.abortCommit) return tx.onabort?.()
             records.set(key, value)
             writes.push(value)
             tx.oncomplete?.()
           })
-          return {}
+          return request
         },
       })
       return tx
@@ -169,7 +172,6 @@ function loadStorageWithIndexedDb({ initialState = null, idb = createFakeIndexed
   return { A4Storage: sandbox.window.A4Storage, store, idb, toasts, mainState }
 }
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 5))
 const plain = (value) => JSON.parse(JSON.stringify(value))
 const book = (id, terms = ["alpha"]) => ({ id, name: id, words: terms.map((term) => ({ term, meaning: `${term}-m` })) })
 
@@ -213,16 +215,16 @@ describe("A4Storage wordbook storage", () => {
     const state = { rounds: [], customWordbooks: [book("b1")] }
     assert.equal(A4Storage.saveState(state), true)
     assert.equal(A4Storage.loadState().customWordbooks[0].id, "b1", "reads see the write immediately")
-    await flush()
+    await A4Storage.whenSaved()
     assert.equal(idb.writes.length, 1)
     assert.equal("customWordbooks" in mainState(), false)
 
     A4Storage.saveState({ ...state, rounds: [{ id: "r1" }] })
-    await flush()
+    await A4Storage.whenSaved()
     assert.equal(idb.writes.length, 1, "saving progress does not rewrite unchanged wordbooks")
 
     A4Storage.saveState({ ...state, customWordbooks: [] })
-    await flush()
+    await A4Storage.whenSaved()
     assert.equal(idb.writes.length, 2)
     assert.equal(A4Storage.loadState().customWordbooks.length, 0)
   })
@@ -252,6 +254,49 @@ describe("A4Storage wordbook storage", () => {
     assert.equal(A4Storage.loadState().customWordbooks[0].id, "b1")
   })
 
+  it("applies only the local book edits against the latest committed library", async () => {
+    const idb = createFakeIndexedDb({ records: new Map([["customWordbooks", JSON.stringify([book("old")])]]) })
+    const a = loadStorageWithIndexedDb({ idb }).A4Storage
+    const b = loadStorageWithIndexedDb({ idb }).A4Storage
+    await Promise.all([a.ready, b.ready])
+    const stale = b.loadState({ forView: true })
+    a.saveState({ customWordbooks: [book("a")] })
+    await a.whenSaved()
+    stale.customWordbooks.push(book("b"))
+    b.saveState(stale)
+    await b.whenSaved()
+    assert.deepEqual(JSON.parse(idb.records.get("customWordbooks")).map((item) => item.id), ["a", "b"])
+    b.saveState({ ...stale, rounds: [{ id: "r1" }] })
+    await b.whenSaved()
+    assert.equal(idb.writes.length, 2)
+  })
+
+  it("replaces the full library and rolls back both stores on an aborted restore", async () => {
+    const { A4Storage, idb, mainState, store } = loadStorageWithIndexedDb({
+      initialState: { roundCap: 30, customWordbooks: [book("old")] },
+    })
+    await A4Storage.ready
+    const next = { roundCap: 25, customWordbooks: [book("new")], aiConfig: { apiKey: "memory-only" } }
+    idb.control.abortCommit = true
+    assert.equal(A4Storage.saveState(next, { replace: true }), true)
+    assert.equal(A4Storage.saveState({ roundCap: 20 }), false)
+    assert.equal(await A4Storage.whenSaved(), false)
+    assert.equal(mainState().roundCap, 30)
+    assert.equal(A4Storage.loadState().customWordbooks[0].id, "old")
+    idb.control.abortCommit = false
+    const write = store.set
+    store.set = () => { throw new Error("QuotaExceededError") }
+    A4Storage.saveState(next, { replace: true })
+    assert.equal(await A4Storage.whenSaved(), false)
+    store.set = write
+    assert.equal(JSON.parse(idb.records.get("customWordbooks"))[0].id, "old")
+    A4Storage.saveState(next, { replace: true })
+    assert.equal(await A4Storage.whenSaved(), true)
+    assert.deepEqual(mainState(), { roundCap: 25, aiConfig: { apiKey: "" } })
+    assert.deepEqual(JSON.parse(idb.records.get("customWordbooks")), [book("new")])
+    assert.equal(next.aiConfig.apiKey, "memory-only")
+  })
+
   it("reports a failed wordbook write and retries it on the next save", async () => {
     const idb = createFakeIndexedDb()
     const { A4Storage, toasts } = loadStorageWithIndexedDb({ idb })
@@ -260,13 +305,13 @@ describe("A4Storage wordbook storage", () => {
 
     idb.control.failWrites = true
     A4Storage.saveState(state)
-    await flush()
+    await A4Storage.whenSaved()
     assert.equal(toasts.length, 1)
     assert.equal(idb.writes.length, 0)
 
     idb.control.failWrites = false
     A4Storage.saveState(state)
-    await flush()
+    await A4Storage.whenSaved()
     assert.equal(idb.writes.length, 1, "the unchanged wordbooks are written again after a failure")
   })
 })

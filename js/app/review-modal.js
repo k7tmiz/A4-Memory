@@ -87,6 +87,7 @@
       dom.reviewCard.classList.toggle("review-card-flip-enabled", !!appState.reviewCardFlipEnabled)
       dom.reviewCard.classList.toggle("review-card-swipe-enabled", total > 0)
 
+      dom.reviewFlipBtn.hidden = !total || !appState.reviewCardFlipEnabled
       const cap = getCurrentRoundCap()
       const scope = String(appState.reviewScope || "round")
       const scopeText = scope === "page" ? "当前页复习" : "整轮复习"
@@ -98,7 +99,6 @@
         dom.reviewCardMeaning.textContent = ""
         dom.reviewCardHint.textContent = ""
         dom.reviewCard.classList.remove("is-flipped")
-        dom.reviewCard.style.removeProperty("--card-back-scale")
         dom.reviewCard.style.removeProperty("--swipe-x")
         dom.reviewCard.style.removeProperty("--swipe-rot")
         dom.reviewCard.style.removeProperty("--swipe-opacity")
@@ -116,26 +116,26 @@
       dom.reviewCardProgress.textContent = `${idx + 1} / ${total}`
       dom.reviewCardTerm.textContent = w?.term || ""
       dom.reviewCardMeaning.textContent = w?.meaning ? `${w.pos ? `${w.pos} ` : ""}${w.meaning}` : ""
-      if (appState.reviewCardFlipEnabled) {
-        const text = String(dom.reviewCardMeaning.textContent || "").trim()
-        const compact = text.replaceAll(/\s+/g, " ")
-        const len = compact.length
-        let scale = 1
-        if (len > 90) scale = 0.74
-        else if (len > 70) scale = 0.8
-        else if (len > 54) scale = 0.86
-        else if (len > 40) scale = 0.92
-        dom.reviewCard.style.setProperty("--card-back-scale", String(scale))
-      } else {
-        dom.reviewCard.style.removeProperty("--card-back-scale")
-      }
       dom.reviewCard.classList.toggle("is-flipped", flipped)
-      // 标记键位已标在按钮上，提示只补充按钮没有说明的操作
+      const hideMeaning = appState.reviewCardFlipEnabled && !flipped
+      dom.reviewCardTerm.disabled = flipped || !appState.pronunciationEnabled
+      dom.reviewCardTerm.setAttribute("aria-hidden", String(flipped))
+      dom.reviewCardMeaning.setAttribute("aria-hidden", String(!!hideMeaning))
+      dom.reviewFlipBtn.textContent = flipped ? "查看单词" : "查看释义"
+      for (const [content, hidden] of [[dom.reviewCardTerm, flipped], [dom.reviewCardMeaning, hideMeaning]]) {
+        const face = content.parentElement
+        if (!face) continue
+        face.inert = !!hidden
+        face.scrollTop = 0
+      }
+      const faces = dom.reviewCardTerm.closest?.(".review-card-faces")
+      if (faces) faces.scrollTop = 0
       const finePointer = !!window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches
-      const speakHint = finePointer ? "点击单词或按空格发音" : "点击单词发音"
-      const flipHint = appState.reviewCardFlipEnabled ? "，点空白处翻面" : ""
-      const markHint = finePointer ? "，左右拖动可快速标记" : "，右滑已掌握、左滑不会"
-      dom.reviewCardHint.textContent = speakHint + flipHint + markHint
+      const hints = []
+      if (appState.pronunciationEnabled && !flipped) hints.push(finePointer ? "点单词或按空格发音" : "点单词发音")
+      if (!finePointer) hints.push("左滑不会，右滑已掌握")
+      dom.reviewCardHint.textContent = hints.join(" · ")
+      dom.reviewCardHint.hidden = !hints.length
       dom.reviewKnownBtn.disabled = false
       dom.reviewLearningBtn.disabled = false
       dom.reviewUnknownBtn.disabled = false
@@ -184,7 +184,6 @@
       appState.reviewContinuousAction = ""
       dom.reviewCard.classList.remove("is-flipped")
       dom.reviewCard.classList.remove("is-dragging")
-      dom.reviewCard.style.removeProperty("--card-back-scale")
       dom.reviewCard.style.removeProperty("--swipe-x")
       dom.reviewCard.style.removeProperty("--swipe-rot")
       dom.reviewCard.style.removeProperty("--swipe-opacity")
@@ -278,7 +277,17 @@
       if (REVIEW_KEY_DIRECTIONS.has(key)) {
         event.preventDefault()
         markWithMotion(REVIEW_KEY_DIRECTIONS.get(key))
+      } else if (key === "Enter" && event.target === dom.reviewCard && appState.reviewCardFlipEnabled) {
+        event.preventDefault()
+        dom.reviewFlipBtn.click()
+      } else if (key === "PageDown" || key === "PageUp") {
+        const face = dom.reviewCard.classList.contains("is-flipped") ? dom.reviewCardMeaning : dom.reviewCardTerm
+        const area = appState.reviewCardFlipEnabled ? face.parentElement : face.closest(".review-card-faces")
+        if (area.scrollHeight <= area.clientHeight) return
+        event.preventDefault()
+        area.scrollTop += (key === "PageDown" ? 1 : -1) * area.clientHeight * 0.85
       } else if (key === " " || key === "Spacebar") {
+        if (event.target?.closest?.("button")) return
         event.preventDefault()
         speakTerm(dom.reviewCardTerm.textContent)
       }
@@ -307,16 +316,12 @@
         if (!appState.reviewCardFlipEnabled) return
         if (reviewSwipeController.isInteractionBlocked()) return
         const target = e.target instanceof Element ? e.target : null
-        if (target && target.closest(".review-card-term")) return
+        if (target?.closest(".review-card-term")) return
         const entry = appState.reviewQueue[appState.reviewIndex]
         const roundItem = entry?.roundItem
         if (!roundItem) return
         const flipped = !!reviewCardFlipMap.get(roundItem)
-        if (!flipped) {
-          reviewCardFlipMap.set(roundItem, true)
-        } else {
-          reviewCardFlipMap.set(roundItem, false)
-        }
+        reviewCardFlipMap.set(roundItem, !flipped)
         renderReviewCard()
       })
 

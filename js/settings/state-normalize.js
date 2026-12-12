@@ -16,7 +16,11 @@
   const { normalizePreferences, normalizeReviewIntervals, normalizePendingKind } = stateSchema
 
   function normalizeImportedState(raw) {
-    if (!raw || typeof raw !== "object") return null
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+    if (!Array.isArray(raw.rounds) && !Array.isArray(raw.customWordbooks)) return null
+    if (raw.rounds != null && (!Array.isArray(raw.rounds) || raw.rounds.some((r) => !Array.isArray(r?.items)))) return null
+    if (raw.customWordbooks != null && (!Array.isArray(raw.customWordbooks) ||
+      raw.customWordbooks.some((b) => !String(b?.name || "").trim() || !Array.isArray(b?.words)))) return null
     const next = { ...raw }
     next.version = 2
 

@@ -78,6 +78,17 @@ describe("app modules", () => {
     assert.deepEqual(plain(tsv.map((w) => [w.term, w.meaning])), [["hola", "你好"]])
   })
 
+  it("distinguishes literal words from CSV headings", () => {
+    for (const [first, meaning] of [["password", "密码"], ["terminal", "终端"], ["term", "学期"], ["word", "单词"]]) {
+      const words = wordbookIo.parseWordsFromText({ text: `${first},${meaning}\nharbor,港口`, filename: "words.csv" })
+      assert.deepEqual(plain(words.map((w) => [w.term, w.meaning])), [[first, meaning], ["harbor", "港口"]])
+    }
+    const single = wordbookIo.parseWordsFromText({ text: "word\nharbor", filename: "words.txt" })
+    assert.deepEqual(plain(single.map((w) => w.term)), ["word", "harbor"])
+    const words = wordbookIo.parseWordsFromText({ text: "Definition,Word\n苹果,apple", filename: "words.csv" })
+    assert.deepEqual(plain(words.map((w) => [w.term, w.meaning])), [["apple", "苹果"]])
+  })
+
   it("infers wordbook language from hints and scripts", () => {
     assert.equal(wordbookIo.inferWordbookLanguage({ rawLanguage: "pt_BR" }), "pt-BR")
     assert.equal(wordbookIo.inferWordbookLanguage({ name: "西班牙语核心词" }), "es")

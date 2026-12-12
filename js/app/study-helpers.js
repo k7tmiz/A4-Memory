@@ -28,6 +28,10 @@
     const el = document.createElement("div")
     el.className = "word-item"
     el.dataset.term = word.term
+    el.tabIndex = 0
+    el.setAttribute("role", "button")
+    el.setAttribute("aria-keyshortcuts", "Enter Space")
+    el.setAttribute("aria-description", "按回车切换释义，按空格发音")
 
     const t = document.createElement("span")
     t.className = "word-term"

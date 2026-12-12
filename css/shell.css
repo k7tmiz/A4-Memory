@@ -579,7 +579,7 @@
 
 @media (min-width: 701px) {
   body.home-page {
-    overflow: hidden;
+    scroll-padding-bottom: calc(150px + env(safe-area-inset-bottom));
     /* 纸面随视口高度伸缩，并为两侧 220px 工具栏和 28px 间距留出空间 */
     --desktop-paper-w: max(456px, min(600px, calc((100dvh - 195px) * 210 / 297), calc(100vw - 540px)));
     /* 纸面顶边：.app 上下内边距共 126px，纸面在剩余高度内垂直居中；两侧栏与之顶端对齐 */
@@ -591,7 +591,7 @@
     max-width: none;
     min-height: 100dvh;
     margin: 0;
-    padding: 30px 18px 96px;
+    padding: 30px 18px calc(96px + env(safe-area-inset-bottom));
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: center;
@@ -783,7 +783,7 @@
     position: fixed;
     z-index: 35;
     left: 50%;
-    bottom: 92px;
+    bottom: calc(92px + env(safe-area-inset-bottom));
     margin: 0;
     transform: translateX(-50%);
   }
@@ -919,6 +919,22 @@
   }
 }
 
+/* 短窗口允许整张纸纵向滚动，侧栏和纸面底部都可以移到底栏以上。 */
+body.home-page [data-a4-view="study"] .app.has-page-nav {
+  padding-bottom: calc(150px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 701px) and (max-height: 600px) {
+  body.home-page .home-controls,
+  body.home-page .desktop-status-stack {
+    position: absolute;
+  }
+
+  body.home-page [data-a4-view="study"] {
+    position: relative;
+  }
+}
+
 /* 平板宽度：左栏固定在左侧，纸面在右侧剩余空间内居中，避免与左栏重叠 */
 @media (min-width: 701px) and (max-width: 1099px) {
   body.home-page {
@@ -1013,7 +1029,7 @@
       calc(92px + env(safe-area-inset-bottom)) max(var(--page-gutter), env(safe-area-inset-left));
   }
 
-  body.home-page.immersive [data-a4-view="study"] .app {
+  body.home-page.immersive [data-a4-view="study"] .app:not(.has-page-nav) {
     padding-bottom: calc(88px + env(safe-area-inset-bottom));
   }
 
@@ -1314,8 +1330,6 @@
     border-radius: var(--radius-md);
     background: var(--glass);
     box-shadow: var(--dock-shadow);
-    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
     transform: translateX(-50%);
   }
 
